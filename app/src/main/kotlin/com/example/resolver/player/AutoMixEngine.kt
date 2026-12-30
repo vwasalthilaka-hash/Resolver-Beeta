@@ -1,6 +1,7 @@
 package com.example.resolver.player
 
 import android.content.Context
+import android.net.Uri
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,14 @@ private data class SuggestResponsePayload(
     val suggestions: List<SuggestionItem> = emptyList(),
 )
 
+@Serializable
+private data class StoredSongEntry(
+    val id: String,
+    val title: String,
+    val artistLine: String,
+    val artworkUrl: String? = null,
+)
+
 class AutoMixEngine(
     context: Context,
     private val httpClient: OkHttpClient,
@@ -75,20 +84,36 @@ class AutoMixEngine(
     }
 
     fun getMix(key: String): List<Song> {
-        // Song class doesn't have a kotlinx.serialization serializer in this build,
-        // so we avoid crashing on decodeFromString<List<Song>>.
-        return emptyList()
+        val raw = prefs.getString("mix_songs_$key", null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<StoredSongEntry>>(raw).map {
+                Song(
+                    id = it.id,
+                    title = it.title,
+                    artistLine = it.artistLine,
+                    artworkUrl = it.artworkUrl,
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun saveMix(key: String, songs: List<Song>) {
-        val ids = songs.distinctBy { it.id }.take(25).joinToString("\n") { it.id }
-        prefs.edit().putString("mix_ids_$key", ids).apply()
+        val limited = songs.distinctBy { it.id }.take(25)
+        val ids = limited.joinToString("\n") { it.id }
+        val encoded = json.encodeToString(
+            limited.map { StoredSongEntry(it.id, it.title, it.artistLine, it.artworkUrl) },
+        )
+        prefs.edit()
+            .putString("mix_ids_$key", ids)
+            .putString("mix_songs_$key", encoded)
+            .apply()
     }
 
     fun removeSongFromMix(key: String, songId: String): List<Song> {
-        val currentIds = getMixIds(key).filterNot { it == songId }
-        prefs.edit().putString("mix_ids_$key", currentIds.joinToString("\n")).apply()
-        return emptyList()
+        val updated = getMix(key).filterNot { it.id == songId }
+        saveMix(key, updated)
+        return updated
     }
 
     fun buildHistoryMix(history: List<Song>, likedIds: Set<String>): List<Song> {
@@ -98,6 +123,87 @@ class AutoMixEngine(
             .filterNot { it.id in sessionSkippedIds }
             .distinctBy { it.id }
             .take(20)
+    }
+
+    fun rankByVibe(
+        seed: Song,
+        candidates: List<Song>,
+        excludeIds: Set<String>,
+        likedIds: Set<String>,
+    ): List<Song> {
+        val seedTokens = extractVibeTokens(seed)
+        val baseFiltered = candidates
+            .filter { s ->
+                s.id.isNotBlank() &&
+                    s.id != seed.id &&
+                    s.id !in excludeIds &&
+                    s.id !in sessionSkippedIds &&
+                    !isLocalLike(s.id)
+            }
+            .distinctBy { it.id }
+
+        val sameLang = baseFiltered.filter { extractVibeTokens(it).lang == seedTokens.lang }
+        val pool = sameLang.ifEmpty { baseFiltered }
+
+        return pool.sortedByDescending { candidate ->
+            var score = 0
+            val cTokens = extractVibeTokens(candidate)
+            if (cTokens.lang == seedTokens.lang) score += 20
+            if (cTokens.mood == seedTokens.mood) score += 8
+            if (cTokens.genre == seedTokens.genre) score += 6
+            score += cTokens.keywords.intersect(seedTokens.keywords).size * 3
+            if (candidate.id in likedIds) score += 2
+            score
+        }
+    }
+
+    private data class VibeTokens(
+        val lang: String,
+        val mood: String,
+        val genre: String,
+        val keywords: Set<String>,
+    )
+
+    private fun extractVibeTokens(song: Song): VibeTokens {
+        val text = "${song.title} ${song.artistLine}".lowercase()
+        val hasSinhalaScript = text.any { it in '\u0D80'..'\u0DFF' }
+        val singlishMarkers = listOf(
+            "hitha", "adare", "mathaka", "heena", "oya", "mage", "nathi",
+            "mal", "sanda", "raya", "duk", "kavi", "pem", "oba", "mama",
+            "api", "rata", "lanka", "sinhala", "noyanu", "thawama", "sulanga",
+        )
+        val hasSinglish = singlishMarkers.any { Regex("\\b$it\\b").containsMatchIn(text) }
+        val lang = when {
+            hasSinhalaScript || hasSinglish -> "si"
+            text.contains("tamil") || Regex("\\b(kadhal|nee|en|penne)\\b").containsMatchIn(text) -> "ta"
+            else -> "en"
+        }
+        val mood = when {
+            listOf("sad", "heartbreak", "cry", "lonely", "duk", "noyanu", "nathi", "broken").any { it in text } -> "sad"
+            listOf("romantic", "love", "adare", "premaya", "heena", "mathaka", "hitha").any { it in text } -> "romantic"
+            listOf("chill", "lofi", "lo-fi", "relax", "calm", "acoustic").any { it in text } -> "chill"
+            listOf("party", "dance", "funk", "phonk", "hype", "bass", "drift").any { it in text } -> "hype"
+            else -> "general"
+        }
+        val genre = when {
+            listOf("rap", "hip hop", "hip-hop", "trap", "costa", "smokio").any { it in text } -> "rap"
+            listOf("pirith", "bana", "gatha", "ධර්ම", "පිරිත්").any { it in text } -> "dharma"
+            listOf("funk", "phonk", "montage").any { it in text } -> "funk"
+            listOf("rock", "metal").any { it in text } -> "rock"
+            else -> "pop"
+        }
+        val keywords = text.split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 3 }
+            .toSet()
+        return VibeTokens(lang, mood, genre, keywords)
+    }
+
+    private fun isLocalLike(id: String): Boolean {
+        val v = id.trim()
+        return v.startsWith("content://") ||
+            v.startsWith("file://") ||
+            v.startsWith("/") ||
+            Uri.parse(v).scheme == "file"
     }
 
     suspend fun refreshAiPlaylist(
@@ -158,7 +264,7 @@ class AutoMixEngine(
             saveMix(key, updated)
             prefs.edit().putLong(lastKey, now).apply()
         }
-        updated
+        updated.ifEmpty { existing }
     }
 
     private fun fetchSuggestionsFromWorker(

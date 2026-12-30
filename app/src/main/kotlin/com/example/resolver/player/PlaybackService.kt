@@ -35,6 +35,7 @@ import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.min
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -57,7 +58,12 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
 
         loadDislikedIds(applicationContext)
-        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build())
+        loadLikedIds(applicationContext)
+
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+       .setChannelName(com.example.resolver.R.string.app_name)
+            .build()
+        setMediaNotificationProvider(notificationProvider)
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Resolver/1.0 (Android)")
@@ -130,10 +136,18 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun buildCustomLayout(): List<CommandButton> {
-        val dislikeButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-            .setDisplayName(if (isDisliked) "Disliked" else "Dislike")
-            .setIconResId(android.R.drawable.ic_delete)
-            .setSessionCommand(SessionCommand(ACTION_DISLIKE, Bundle.EMPTY))
+        val likeButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setDisplayName(if (isLiked) "Liked" else "Like")
+            .setIconResId(
+                if (isLiked) android.R.drawable.btn_star_big_on
+                else android.R.drawable.btn_star_big_off,
+            )
+            .setSessionCommand(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+            .build()
+
+        val previousButton = CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+            .setDisplayName("Previous")
+            .setSessionCommand(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
             .build()
 
         val nextButton = CommandButton.Builder(CommandButton.ICON_NEXT)
@@ -141,7 +155,14 @@ class PlaybackService : MediaSessionService() {
             .setSessionCommand(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
             .build()
 
-        return listOf(dislikeButton, nextButton)
+        val ignoreButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setDisplayName("Ignore")
+            .setIconResId(android.R.drawable.ic_menu_close_clear_cancel)
+            .setSessionCommand(SessionCommand(ACTION_DISLIKE, Bundle.EMPTY))
+            .build()
+
+        // Play/Pause is handled natively by ExoPlayer in Media3's transport controls.
+        return listOf(likeButton, previousButton, nextButton, ignoreButton)
     }
 
     private fun refreshSessionLayout() {
@@ -235,8 +256,10 @@ class PlaybackService : MediaSessionService() {
 
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                 .buildUpon()
-                .add(SessionCommand(ACTION_DISLIKE, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
                 .add(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_DISLIKE, Bundle.EMPTY))
                 .build()
 
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -272,6 +295,34 @@ class PlaybackService : MediaSessionService() {
             args: Bundle,
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
+                ACTION_TOGGLE_LIKE -> {
+                    val mediaId = currentMediaId
+                    isLiked = !isLiked
+                    if (isLiked) isDisliked = false
+                    if (mediaId.isNotBlank()) {
+                        setLiked(applicationContext, mediaId, isLiked)
+                    }
+                    refreshSessionLayout()
+                    mainHandler.post {
+                        onLikeToggled?.invoke(isLiked)
+                        if (isLiked && mediaId.isNotBlank()) {
+                            onLikeSeedRequested?.invoke(mediaId, currentTitle, currentArtist)
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                ACTION_PREVIOUS_TRACK -> {
+                    mainHandler.post {
+                        if (onPreviousRequested != null) {
+                            onPreviousRequested?.invoke()
+                        } else {
+                            player?.seekToPreviousMediaItem()
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
                 ACTION_NEXT_TRACK -> {
                     mainHandler.post {
                         if (onNextRequested != null) {
@@ -289,6 +340,7 @@ class PlaybackService : MediaSessionService() {
                     isLiked = false
                     if (mediaId.isNotBlank()) {
                         markDisliked(applicationContext, mediaId)
+                        setLiked(applicationContext, mediaId, false)
                     }
                     refreshSessionLayout()
                     mainHandler.post {
@@ -330,6 +382,17 @@ class PlaybackService : MediaSessionService() {
         return list.distinct()
     }
 
+    private fun cropSquareClean(source: Bitmap): Bitmap {
+        val side = min(source.width, source.height)
+        val x = ((source.width - side) / 2).coerceAtLeast(0)
+        val y = ((source.height - side) / 2).coerceAtLeast(0)
+        val cropped = Bitmap.createBitmap(source, x, y, side, side)
+        if (cropped !== source) {
+            source.recycle()
+        }
+        return cropped
+    }
+
     private fun fetchCleanArtworkBytes(candidates: List<String>): ByteArray? {
         for (url in candidates) {
             artworkCache[url]?.let { return it }
@@ -345,10 +408,11 @@ class PlaybackService : MediaSessionService() {
                         inPreferredConfig = Bitmap.Config.ARGB_8888
                     }
                     val bmp = BitmapFactory.decodeStream(stream, null, opts)
-                    if (bmp != null && bmp.width >= 320 && bmp.height >= 240) {
+                    if (bmp != null && bmp.width >= 240 && bmp.height >= 240) {
+                        val square = cropSquareClean(bmp)
                         val out = ByteArrayOutputStream()
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 100, out)
-                        bmp.recycle()
+                        square.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        square.recycle()
                         out.toByteArray()
                     } else {
                         bmp?.recycle()
@@ -397,7 +461,7 @@ class PlaybackService : MediaSessionService() {
         currentTitle = title.ifBlank { "Resolver" }
         currentArtist = artist
         currentArtworkUrl = artworkUrl
-        isLiked = liked
+        isLiked = liked || isLiked(mediaId)
         isDisliked = false
         exoPlayer.repeatMode = Player.REPEAT_MODE_OFF
 
@@ -447,11 +511,15 @@ class PlaybackService : MediaSessionService() {
         private const val TAG = "ResolverPlayback"
         private const val PREFS_NAME = "resolver_playback_prefs"
         private const val KEY_DISLIKED_IDS = "disliked_media_ids"
+        private const val KEY_LIKED_IDS = "liked_media_ids"
 
+        const val ACTION_TOGGLE_LIKE = "com.example.resolver.action.TOGGLE_LIKE"
+        const val ACTION_PREVIOUS_TRACK = "com.example.resolver.action.PREVIOUS_TRACK"
         const val ACTION_DISLIKE = "com.example.resolver.action.DISLIKE"
         const val ACTION_NEXT_TRACK = "com.example.resolver.action.NEXT_TRACK"
 
         private val dislikedIds = ConcurrentHashMap.newKeySet<String>()
+        private val likedIds = ConcurrentHashMap.newKeySet<String>()
 
         @Volatile
         var audioSessionId: Int = 0
@@ -482,6 +550,21 @@ class PlaybackService : MediaSessionService() {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val saved = prefs.getStringSet(KEY_DISLIKED_IDS, emptySet()).orEmpty()
             dislikedIds.addAll(saved)
+        }
+
+        fun loadLikedIds(context: Context) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = prefs.getStringSet(KEY_LIKED_IDS, emptySet()).orEmpty()
+            likedIds.addAll(saved)
+        }
+
+        fun isLiked(mediaId: String): Boolean = mediaId.isNotBlank() && mediaId in likedIds
+
+        fun setLiked(context: Context, mediaId: String, liked: Boolean) {
+            if (mediaId.isBlank()) return
+            if (liked) likedIds.add(mediaId) else likedIds.remove(mediaId)
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putStringSet(KEY_LIKED_IDS, likedIds.toSet()).apply()
         }
 
         fun isDisliked(mediaId: String): Boolean = mediaId.isNotBlank() && mediaId in dislikedIds

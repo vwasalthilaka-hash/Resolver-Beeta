@@ -1,4 +1,3 @@
-
 package com.example.resolver.ui.screens
 
 import androidx.compose.foundation.background
@@ -25,9 +24,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.resolver.LocalResolverDarkMode
 import com.example.resolver.player.ResolverController
 
-private val ExploreBackground = Color(0xFF07090F)
 private val ExploreText = Color(0xFFF6F8FC)
 private val ExploreBorder = Color(0x33FFFFFF)
 
@@ -36,6 +35,7 @@ fun ExploreScreen(
     controller: ResolverController,
     onSearchMood: (String) -> Unit,
 ) {
+    val darkTheme = LocalResolverDarkMode.current
     val categories = listOf(
         "Sinhala Songs" to Color(0xFF4A2574),
         "Sinhala New Releases" to Color(0xFF1D4E89),
@@ -50,7 +50,7 @@ fun ExploreScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(ExploreBackground),
+            .background(if (darkTheme) Color.Transparent else Color(0xFFF3F5F8)),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -78,7 +78,7 @@ fun ExploreScreen(
 
                     Text(
                         "Explore",
-                        color = ExploreText,
+                        color = if (darkTheme) ExploreText else Color(0xFF181B22),
                         fontSize = 33.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = (-1).sp

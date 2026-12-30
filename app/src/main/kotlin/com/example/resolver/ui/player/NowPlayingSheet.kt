@@ -3,6 +3,7 @@ package com.example.resolver.ui.player
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -800,6 +802,8 @@ private fun PremiumGlassDockButton(
     icon: ImageVector,
     label: String,
     highlighted: Boolean = false,
+    isLoading: Boolean = false,
+    progress: Float? = null,
     onClick: () -> Unit,
 ) {
     Column(
@@ -807,30 +811,49 @@ private fun PremiumGlassDockButton(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
             .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = !isLoading, onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 3.dp),
     ) {
         Surface(
             modifier = Modifier.size(36.dp),
             shape = CircleShape,
-            color = Color.White.copy(alpha = if (highlighted) 0.22f else 0.11f),
+            color = Color.White.copy(alpha = if (highlighted || isLoading) 0.22f else 0.11f),
             border = BorderStroke(
                 1.dp,
                 Brush.linearGradient(
                     listOf(
-                        Color.White.copy(alpha = if (highlighted) 0.62f else 0.34f),
+                        Color.White.copy(alpha = if (highlighted || isLoading) 0.62f else 0.34f),
                         Color.White.copy(alpha = 0.08f),
                     ),
                 ),
             ),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = NPWhite.copy(alpha = if (highlighted) 1f else 0.90f),
-                    modifier = Modifier.size(18.dp),
-                )
+                if (isLoading) {
+                    if (progress != null && progress > 0f && progress < 1f) {
+                        CircularProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.size(18.dp),
+                            color = NPCyan,
+                            trackColor = Color.White.copy(alpha = 0.18f),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = NPCyan,
+                            trackColor = Color.White.copy(alpha = 0.18f),
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = NPWhite.copy(alpha = if (highlighted) 1f else 0.90f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
         Text(
@@ -901,9 +924,30 @@ fun NowPlayingSheet(
         }
     }
 
-    val isLiked = controller.likedIds.contains(song.id)
+    // Like state — isolated so toggling like never resets playback or lyrics
+    var isLiked by remember(song.id) { mutableStateOf(controller.likedIds.contains(song.id)) }
+    LaunchedEffect(controller.likedIds.size, song.id) {
+        isLiked = controller.likedIds.contains(song.id)
+    }
+
+    // Download / Saved state — matches both online song.id and file:// URI from Downloads
+    val downloadedSnapshot = OfflineDownloadManager.downloadedSongs.toMap()
     val dlStatus: String? = OfflineDownloadManager.statusMap[song.id]
-    val isDownloaded = OfflineDownloadManager.isDownloaded(song.id)
+    val dlProgress: Float? = OfflineDownloadManager.progressMap[song.id]
+    val isDownloading = dlStatus == "downloading"
+    val isDownloaded = remember(song.id, song.title, downloadedSnapshot, dlStatus) {
+        if (OfflineDownloadManager.isDownloaded(song.id)) {
+            true
+        } else {
+            downloadedSnapshot.values.any { saved ->
+                val localFile = OfflineDownloadManager.localFileFor(saved.id)
+                val fileUri = localFile?.let { Uri.fromFile(it).toString() }
+                (fileUri != null && fileUri == song.id) ||
+                    (localFile != null && song.id.startsWith("file://") && song.id.contains(localFile.name)) ||
+                    (saved.title.equals(song.title, ignoreCase = true) && saved.artistLine.equals(song.artistLine, ignoreCase = true))
+            }
+        }
+    }
 
     val duration = controller.durationMs.coerceAtLeast(1L)
     val effectivePos = if (isScrubbing) scrubMs else controller.positionMs.coerceIn(0L, duration)
@@ -1068,7 +1112,11 @@ fun NowPlayingSheet(
                             iconSize = 19.dp,
                             tint = if (isLiked) SoftWarm else NPWhite,
                             active = isLiked,
-                            onClick = { controller.toggleLike(song.id) },
+                            onClick = {
+                                val next = !isLiked
+                                isLiked = next
+                                controller.toggleLike(song.id)
+                            },
                         )
                     }
 
@@ -1274,10 +1322,18 @@ fun NowPlayingSheet(
                         ) {
                             PremiumGlassDockButton(
                                 icon = if (isDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.DownloadForOffline,
-                                label = if (isDownloaded) "Saved" else "Save",
+                                label = when {
+                                    isDownloading && dlProgress != null && dlProgress > 0f ->
+                                        "${(dlProgress * 100f).roundToInt()}%"
+                                    isDownloading -> "Saving..."
+                                    isDownloaded -> "Saved"
+                                    else -> "Save"
+                                },
                                 highlighted = isDownloaded,
+                                isLoading = isDownloading,
+                                progress = dlProgress,
                                 onClick = {
-                                    if (!isLocalTrack && dlStatus != "downloading") {
+                                    if (!isLocalTrack && !isDownloaded && !isDownloading) {
                                         scope.launch { OfflineDownloadManager.downloadSong(song, song.artworkUrl) }
                                     }
                                 },

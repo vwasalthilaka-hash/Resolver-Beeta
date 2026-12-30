@@ -51,13 +51,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.resolver.LocalResolverDarkMode
 import com.example.resolver.player.OfflineDownloadManager
 import com.example.resolver.player.ResolverController
 import com.example.resolver.player.Song
 import com.example.resolver.ui.components.CoverArt
 import com.example.resolver.ui.components.GlassTrackMenuSheet
 
-private val QueueBackground = Color(0xFF07090F)
 private val QueueCard = Color(0xFF111722)
 private val QueueText = Color(0xFFF6F8FC)
 private val QueueMuted = Color(0xFF8995A8)
@@ -68,6 +68,7 @@ private val QueueRed = Color(0xFFFF526F)
 fun QueueScreen(
     controller: ResolverController
 ) {
+    val darkTheme = LocalResolverDarkMode.current
     var menuSong by remember { mutableStateOf<Song?>(null) }
 
     val listState = rememberLazyListState()
@@ -112,7 +113,7 @@ fun QueueScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(QueueBackground)
+            .background(if (darkTheme) Color.Transparent else Color(0xFFF3F5F8))
     ) {
         LazyColumn(
             state = listState,
@@ -126,7 +127,7 @@ fun QueueScreen(
             verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
             item(key = "queue_header") {
-                QueueHeader(queueList.size)
+                QueueHeader(queueList.size, darkTheme = darkTheme)
             }
 
             if (queueList.isEmpty()) {
@@ -179,7 +180,7 @@ fun QueueScreen(
 }
 
 @Composable
-private fun QueueHeader(trackCount: Int) {
+private fun QueueHeader(trackCount: Int, darkTheme: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -201,7 +202,7 @@ private fun QueueHeader(trackCount: Int) {
                 )
                 Text(
                     "Queue",
-                    color = QueueText,
+                    color = if (darkTheme) QueueText else Color(0xFF181B22),
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = (-1.3).sp
@@ -217,19 +218,10 @@ private fun QueueHeader(trackCount: Int) {
                 modifier = Modifier
                     .size(53.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF17475B), Color(0xFF17263D))
-                        )
-                    ),
+                    .background(Brush.linearGradient(listOf(Color(0xFF17475B), Color(0xFF17263D)))),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    Icons.Rounded.QueueMusic,
-                    contentDescription = null,
-                    tint = QueueCyan,
-                    modifier = Modifier.size(27.dp)
-                )
+                Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = QueueCyan, modifier = Modifier.size(27.dp))
             }
         }
 
@@ -253,37 +245,16 @@ private fun QueueHeader(trackCount: Int) {
                         .background(QueueCyan.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = QueueCyan,
-                        modifier = Modifier.size(17.dp)
-                    )
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = QueueCyan, modifier = Modifier.size(17.dp))
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        "UP NEXT",
-                        color = QueueText,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        "Your playback queue",
-                        color = QueueMuted,
-                        fontSize = 9.sp
-                    )
+                    Text("UP NEXT", color = QueueText, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                    Text("Your playback queue", color = QueueMuted, fontSize = 9.sp)
                 }
             }
 
-            Text(
-                "$trackCount TRACKS",
-                color = QueueCyan,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.8.sp
-            )
+            Text("$trackCount TRACKS", color = QueueCyan, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
         }
     }
 }
@@ -291,37 +262,14 @@ private fun QueueHeader(trackCount: Int) {
 @Composable
 private fun QueueSectionLabel() {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 3.dp, bottom = 1.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 3.dp, bottom = 1.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            "PLAYING ORDER",
-            color = QueueMuted,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 1.5.sp
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                Icons.Rounded.SwipeRight,
-                contentDescription = null,
-                tint = QueueRed.copy(alpha = 0.85f),
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                "SWIPE TO REMOVE",
-                color = QueueMuted,
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.7.sp
-            )
+        Text("PLAYING ORDER", color = QueueMuted, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(Icons.Rounded.SwipeRight, contentDescription = null, tint = QueueRed.copy(alpha = 0.85f), modifier = Modifier.size(14.dp))
+            Text("SWIPE TO REMOVE", color = QueueMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
         }
     }
 }
@@ -351,7 +299,6 @@ private fun QueueTrackCard(
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
         label = "queueSwipe"
     )
-
     val cardScale by animateFloatAsState(
         targetValue = if (dragging) 1.025f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
@@ -371,18 +318,11 @@ private fun QueueTrackCard(
             modifier = Modifier
                 .matchParentSize()
                 .clip(RoundedCornerShape(23.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(QueueRed.copy(alpha = 0.95f), Color(0xFF9F263F))
-                    )
-                )
+                .background(Brush.horizontalGradient(listOf(QueueRed.copy(alpha = 0.95f), Color(0xFF9F263F))))
                 .padding(start = 20.dp),
             contentAlignment = Alignment.CenterStart
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Delete, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                 Text("REMOVE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
             }
@@ -410,20 +350,14 @@ private fun QueueTrackCard(
                 },
             shape = RoundedCornerShape(23.dp),
             color = if (isActive) Color(0xFF172735) else QueueCard,
-            border = BorderStroke(
-                1.dp,
-                if (isActive) QueueCyan.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.065f)
-            )
+            border = BorderStroke(1.dp, if (isActive) QueueCyan.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.065f))
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.horizontalGradient(
-                            listOf(
-                                if (isActive) QueueCyan.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.018f),
-                                Color.Transparent
-                            )
+                            listOf(if (isActive) QueueCyan.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.018f), Color.Transparent)
                         )
                     )
                     .padding(start = 10.dp, end = 9.dp, top = 11.dp, bottom = 11.dp),
@@ -476,48 +410,16 @@ private fun QueueTrackCard(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Rounded.DragIndicator,
-                        contentDescription = "Long press to reorder",
-                        tint = if (dragging) QueueCyan else QueueMuted,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    Icon(Icons.Rounded.DragIndicator, contentDescription = "Long press to reorder", tint = if (dragging) QueueCyan else QueueMuted, modifier = Modifier.size(19.dp))
                 }
 
-                CoverArt(
-                    videoId = song.id,
-                    artworkUrl = song.artworkUrl,
-                    contentDescription = song.title,
-                    modifier = Modifier.size(51.dp),
-                    radius = 14.dp
-                )
+                CoverArt(videoId = song.id, artworkUrl = song.artworkUrl, contentDescription = song.title, modifier = Modifier.size(51.dp), radius = 14.dp)
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(onClick = onClick),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        song.title,
-                        color = if (isActive) QueueCyan else QueueText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        song.artistLine.ifBlank { "Unknown artist" },
-                        color = QueueMuted,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Column(modifier = Modifier.weight(1f).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(song.title, color = if (isActive) QueueCyan else QueueText, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.artistLine.ifBlank { "Unknown artist" }, color = QueueMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (isActive) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = QueueCyan, modifier = Modifier.size(12.dp))
                             Text("NOW PLAYING", color = QueueCyan, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
                         }
@@ -525,21 +427,10 @@ private fun QueueTrackCard(
                 }
 
                 if (downloadProgress != null && downloadProgress in 0f..0.999f) {
-                    Text(
-                        "${(downloadProgress * 100f).toInt()}%",
-                        color = QueueCyan,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("${(downloadProgress * 100f).toInt()}%", color = QueueCyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onMoreClick),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onMoreClick), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.MoreHoriz, contentDescription = "Track options", tint = QueueMuted, modifier = Modifier.size(21.dp))
                 }
             }
@@ -550,48 +441,21 @@ private fun QueueTrackCard(
 @Composable
 private fun EmptyQueueCard() {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 15.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(QueueCard)
-            .padding(horizontal = 25.dp, vertical = 35.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 15.dp).clip(RoundedCornerShape(28.dp)).background(QueueCard).padding(horizontal = 25.dp, vertical = 35.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(68.dp)
-                .clip(RoundedCornerShape(23.dp))
-                .background(QueueCyan.copy(alpha = 0.10f)),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(modifier = Modifier.size(68.dp).clip(RoundedCornerShape(23.dp)).background(QueueCyan.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = QueueCyan, modifier = Modifier.size(31.dp))
         }
         Text("Your queue is empty", color = QueueText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text(
-            "Add tracks from Home, Search or Now Playing. Your next listening session starts here.",
-            color = QueueMuted,
-            fontSize = 11.sp
-        )
+        Text("Add tracks from Home, Search or Now Playing. Your next listening session starts here.", color = QueueMuted, fontSize = 11.sp)
     }
 }
 
 @Composable
 private fun QueueFooter() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 9.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            "HOLD THE HANDLE TO REORDER",
-            color = QueueMuted.copy(alpha = 0.65f),
-            fontSize = 8.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.1.sp
-        )
+    Row(modifier = Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Text("HOLD THE HANDLE TO REORDER", color = QueueMuted.copy(alpha = 0.65f), fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
     }
 }
