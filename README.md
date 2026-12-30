@@ -1,25 +1,20 @@
 # Resolver
 
-Audio streaming Android app built with Kotlin and Jetpack Compose, developed under **CyberVibhu**.
+An audio streaming Android application built with Kotlin and Jetpack Compose under **CyberVibhu**.
 
-## Download (Beta)
+## Download
 
-- **Latest Release:** [v0.1.0-beta](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/latest)
-- **APK Asset:** `resolver.apk` (19.4 MB)
-- **SHA-256:** `22133720967edc89e85ae4e...`
+- **Latest Beta:** [v0.1.0-beta](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/latest) (`resolver.apk`)
+- **Installation:** Enable installing from your browser or file manager if prompted outside Google Play.
 
-> Note: Since this is distributed outside the Google Play Store, Android may ask you to allow installing from your browser/file manager.
+## Roadmap & Upcoming Updates
 
-## How Updates Work
+- **In-App Update Flow:** GitHub Releases-backed update checks surfaced cleanly in the Home tab, with manual verification options.
+- **Playback & Media Experience:** Expanded audio controls, queue handling, lyrics support, and widget refinements.
+- **Stability & Performance:** Faster startup, reduced memory overhead on mid-range devices, and consistent keystore-signed upgrades.
+- **Release Milestones:** Iterative beta builds leading toward a stable `v1.0.0` release.
 
-- **Code updates:** New commits and releases are pushed to the repository (`main` branch, currently tagged at `v0.1.0-beta` / `6528530`).
-- **App updates:** Existing installs do not auto-update from GitHub. Download the newer APK from **Releases** and install it over the current build (signed with the same keystore).
+## Repository
 
-## Repository & Project Notes
-
-- **Current Repo:** `vwasalthilaka-hash/Resolver-Beeta`
-- **Structure:** `app/` source & resources (`AndroidManifest.xml`, Kotlin sources, layouts, drawables, values) and `.gitignore`.
-
-## Versioning
-
-- `v0.1.0-beta` — Initial beta release (Audio Streaming App)
+- **Current Source:** `vwasalthilaka-hash/Resolver-Beeta` (`main` branch)
+- **Layout:** `app/` module source and resources, `.gitignore`, and `README.md`.
