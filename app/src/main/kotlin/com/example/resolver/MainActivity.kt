@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.resolver.network.ResolverUpdatePrompt
 import com.example.resolver.player.OfflineDownloadManager
 import com.example.resolver.player.PlaybackService
 import com.example.resolver.player.PlayerConnection
@@ -125,13 +126,13 @@ import com.example.resolver.ui.theme.BgBottom
 import com.example.resolver.ui.theme.SoftWarm
 import com.example.resolver.ui.theme.TextPrimary
 import com.example.resolver.ui.theme.TextSecondary
+import java.util.Calendar
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Calendar
-import kotlin.math.cos
-import kotlin.math.sin
 
 val LocalResolverDarkMode = compositionLocalOf { true }
 
@@ -1374,6 +1375,10 @@ private fun ResolverAppRoot(
                 )
             }
         }
+    }
+
+    if (!showAccountNameDialog) {
+        ResolverUpdatePrompt()
     }
 
     if (showAccountNameDialog) {
