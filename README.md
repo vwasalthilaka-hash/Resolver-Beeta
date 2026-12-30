@@ -4,8 +4,8 @@ An audio streaming Android application built with Kotlin and Jetpack Compose und
 
 ## Download
 
-- **Latest Beta:** [v0.1.0-beta](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/latest) (`resolver.apk`)
-- **Installation:** Enable installing from your browser or file manager if prompted outside Google Play.
+- **Download APK (Latest Beta):** [Resolver v0.1.0-beta](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/latest)
+- **Web Page (Optional):** Enable GitHub Pages on this repository if you want a standalone download landing page without external hosting.
 
 ## Roadmap & Upcoming Updates
 
