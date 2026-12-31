@@ -1,24 +1,56 @@
-# Resolver
+# 🎵 Resolver
 
-Minimalist Android music player built with Kotlin and Jetpack Compose, designed for smooth mobile playback, custom Wrapped listening stats, and GitHub-backed release distribution.
+**Resolver** is a modern, lightweight Android music streaming and playback controller built with **Kotlin**, **Jetpack Compose**, and **Media3 (ExoPlayer)**.
 
-## Latest Release
-* **Version:** `v1.0.2` (Latest)
-* **APK Asset:** `Resolver-v1.0.2.1.apk` (19.7 MB)
-* **Download (Latest):** [Resolver Releases Latest](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/latest)
-* **Direct Tag Release:** [Resolver v1.0.2](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/tag/v1.0.2)
+![Release](https://img.shields.io/badge/release-v1.0.3-38E8FF?style=flat-square)
+![Platform](https://img.shields.io/badge/platform-Android-34E5A4?style=flat-square)
+![Built%20with](https://img.shields.io/badge/built%20with-Kotlin%20%26%20Compose-9B75FF?style=flat-square)
+![Size](https://img.shields.io/badge/APK%20size-19.7%20MB-FF4D94?style=flat-square)
 
-## Highlights
-* **Home & Categories:** Curated music categories with bottom-sheet playlists, queue controls, and persistent **Recent Played** deletion (reappears automatically if played again).
-* **Wrapped Stats:** Track listening time across **Today**, **This Week**, **This Month**, and **This Year**, with a **First Place** top-track spotlight.
-* **Glass Dock & Player:** Morphing navigation dock, Now Playing sheet, and lyrics stage.
-* **In-App Update Checks:** Checks `version.json` on `main` (`ResolverUpdateChecker.kt`) and prompts when a newer `versionCode` is published.
+---
 
-## Project Structure
-* `app/` — Kotlin/Compose source code, `build.gradle.kts`, and resources
-* `version.json` — Release metadata (`versionCode`, `versionName`, `apkUrl`, `notes`) used by the in-app updater
+## ✨ Features
 
-## Install & Update Notes
-1. Download the signed APK from **Releases**.
-2. Allow **Install unknown apps** for your browser/installer if prompted.
-3. Keep the **same signing keystore** across updates and increment `versionCode` (`+1`) for every new release to avoid signature conflicts.
+* **Smart Audio-Only Streaming:** Searches and plays audio tracks cleanly while filtering out video uploads, non-stop mixes, and long compilations.
+* **Auto-Mix & Vibe Queue:** Automatically queues matching tracks based on what you are playing so the music never stops.
+* **Sound Studio (Equalizer & FX):**
+  * Multi-band hardware Equalizer with presets (`FLAT`, `8D DREAM`, `SLOWED`, `VIBE`, `DEEP BASS`, `VOCAL`, `PHONK`)
+  * **8D Stereo Orbit** (real-time PCM stereo panning)
+  * **Slow / Speed Control** (`0.70×` – `1.25×` actual ExoPlayer playback speed)
+  * **Reverb** (`Room`, `Studio`, `Hall`, `Dream`, `Plate`), **Deep Bass**, **Spatial 3D**, and **Loudness Enhancer**
+* **Offline Downloads & Local Playback:** Save tracks for offline listening and play local audio files seamlessly.
+* **Playlists & History:** Create custom playlists, like tracks, and browse your **Recent Played** history.
+* **Wrapped Stats:** Track your listening time (Today, This Week, This Month, This Year) and top-played songs.
+* **Background Playback:** Full `MediaSession` integration with notification controls and lock-screen support.
+
+---
+
+## 📥 Download
+
+Grab the latest APK from the Releases page:
+
+* **Latest Release:** [`Resolver v1.0.3`](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/tag/v1.0.3)
+* **File:** `Resolver-v1.0.3.apk` (`19.7 MB`)
+* **Changelog (`v1.0.3`):** Small Update & Bug Fixes
+
+---
+
+## 🛠️ Tech Stack
+
+* **Language:** Kotlin
+* **UI:** Jetpack Compose (Material 3)
+* **Media Engine:** AndroidX Media3 / ExoPlayer & MediaSession
+* **Networking:** OkHttp & Kotlinx Serialization
+* **Backend Integration:** Cloudflare Worker (for smart mix/suggest metadata)
+
+---
+
+## 👤 Author
+
+Developed by **CyberVibhu** ([@vwasalthilaka-hash](https://github.com/vwasalthilaka-hash))
+
+---
+
+## ⚠️ Disclaimer
+
+This project is built for educational and personal use. Resolver does not host copyrighted audio files; all streams are resolved dynamically at runtime.
