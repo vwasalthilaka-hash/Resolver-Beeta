@@ -65,7 +65,8 @@ class AutoMixEngine(
         val salt = prefs.getString("salt", null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString("salt", it).apply()
         }
-        val bytes = MessageDigest.getInstance("SHA-256").digest("${appContext.packageName}:$salt".toByteArray())
+        val bytes = MessageDigest.getInstance("SHA-256")
+            .digest("${appContext.packageName}:$salt".toByteArray())
         bytes.joinToString("") { "%02x".format(it) }.take(16)
     }
 
@@ -99,7 +100,10 @@ class AutoMixEngine(
     }
 
     fun saveMix(key: String, songs: List<Song>) {
-        val limited = songs.distinctBy { it.id }.take(25)
+        val limited = songs
+            .filterNot(::isMixOrCompilation)
+            .distinctBy { it.id }
+            .take(25)
         val ids = limited.joinToString("\n") { it.id }
         val encoded = json.encodeToString(
             limited.map { StoredSongEntry(it.id, it.title, it.artistLine, it.artworkUrl) },
@@ -120,7 +124,7 @@ class AutoMixEngine(
         val likedFirst = history.filter { it.id in likedIds }
         val rest = history.filterNot { it.id in likedIds }
         return (likedFirst + rest)
-            .filterNot { it.id in sessionSkippedIds }
+            .filterNot { it.id in sessionSkippedIds || isMixOrCompilation(it) }
             .distinctBy { it.id }
             .take(20)
     }
@@ -131,79 +135,95 @@ class AutoMixEngine(
         excludeIds: Set<String>,
         likedIds: Set<String>,
     ): List<Song> {
-        val seedTokens = extractVibeTokens(seed)
-        val baseFiltered = candidates
+        val seedIsSinhala = isSinhalaTrack(seed)
+        val filtered = candidates
             .filter { s ->
                 s.id.isNotBlank() &&
                     s.id != seed.id &&
                     s.id !in excludeIds &&
                     s.id !in sessionSkippedIds &&
-                    !isLocalLike(s.id)
+                    !isLocalLike(s.id) &&
+                    !isMixOrCompilation(s)
             }
             .distinctBy { it.id }
 
-        val sameLang = baseFiltered.filter { extractVibeTokens(it).lang == seedTokens.lang }
-        val pool = sameLang.ifEmpty { baseFiltered }
-
-        return pool.sortedByDescending { candidate ->
-            var score = 0
-            val cTokens = extractVibeTokens(candidate)
-            if (cTokens.lang == seedTokens.lang) score += 20
-            if (cTokens.mood == seedTokens.mood) score += 8
-            if (cTokens.genre == seedTokens.genre) score += 6
-            score += cTokens.keywords.intersect(seedTokens.keywords).size * 3
-            if (candidate.id in likedIds) score += 2
-            score
+        val langPool = if (seedIsSinhala) {
+            filtered.filter(::isSinhalaTrack).ifEmpty { filtered.filterNot(::isExplicitlyEnglishMix) }
+        } else {
+            filtered
         }
+
+        val likedFirst = langPool.filter { it.id in likedIds }
+        val others = langPool.filterNot { it.id in likedIds }
+        return likedFirst + others
     }
 
-    private data class VibeTokens(
-        val lang: String,
-        val mood: String,
-        val genre: String,
-        val keywords: Set<String>,
-    )
-
-    private fun extractVibeTokens(song: Song): VibeTokens {
-        val text = "${song.title} ${song.artistLine}".lowercase()
-        val hasSinhalaScript = text.any { it in '\u0D80'..'\u0DFF' }
-        val singlishMarkers = listOf(
-            "hitha", "adare", "mathaka", "heena", "oya", "mage", "nathi",
-            "mal", "sanda", "raya", "duk", "kavi", "pem", "oba", "mama",
-            "api", "rata", "lanka", "sinhala", "noyanu", "thawama", "sulanga",
+    suspend fun fetchNextVibeQueue(
+        seed: Song,
+        excludeIds: Set<String> = emptySet(),
+        limit: Int = 15,
+        bustCache: Boolean = true,
+    ): List<Song> = withContext(Dispatchers.IO) {
+        val seedIsSinhala = isSinhalaTrack(seed)
+        val seedPayload = SeedSongPayload(
+            title = seed.title,
+            artist = seed.artistLine.ifBlank { "Unknown" },
+            language = if (seedIsSinhala) "si" else "auto",
+            mood = "auto",
         )
-        val hasSinglish = singlishMarkers.any { Regex("\\b$it\\b").containsMatchIn(text) }
-        val lang = when {
-            hasSinhalaScript || hasSinglish -> "si"
-            text.contains("tamil") || Regex("\\b(kadhal|nee|en|penne)\\b").containsMatchIn(text) -> "ta"
-            else -> "en"
-        }
-        val mood = when {
-            listOf("sad", "heartbreak", "cry", "lonely", "duk", "noyanu", "nathi", "broken").any { it in text } -> "sad"
-            listOf("romantic", "love", "adare", "premaya", "heena", "mathaka", "hitha").any { it in text } -> "romantic"
-            listOf("chill", "lofi", "lo-fi", "relax", "calm", "acoustic").any { it in text } -> "chill"
-            listOf("party", "dance", "funk", "phonk", "hype", "bass", "drift").any { it in text } -> "hype"
-            else -> "general"
-        }
-        val genre = when {
-            listOf("rap", "hip hop", "hip-hop", "trap", "costa", "smokio").any { it in text } -> "rap"
-            listOf("pirith", "bana", "gatha", "ධර්ම", "පිරිත්").any { it in text } -> "dharma"
-            listOf("funk", "phonk", "montage").any { it in text } -> "funk"
-            listOf("rock", "metal").any { it in text } -> "rock"
-            else -> "pop"
-        }
-        val keywords = text.split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.length >= 3 }
-            .toSet()
-        return VibeTokens(lang, mood, genre, keywords)
-    }
+        val blocked = (excludeIds + sessionSkippedIds + seed.id).distinct().take(40)
+        val suggestions = fetchSuggestionsFromWorker(
+            seeds = listOf(seedPayload),
+            mode = "strict_vibe",
+            excludeIds = blocked,
+            bustCache = bustCache,
+        )
 
-    private fun isLocalLike(id: String): Boolean {
-        val v = id.trim()
-        return v.startsWith("content://") ||
-            v.startsWith("file://") ||
-            v.startsWith("/") ||
-            Uri.parse(v).scheme == "file"
+        val collected = LinkedHashMap<String, Song>()
+
+        for (item in suggestions) {
+            val found = runCatching { searchProvider(item.query) }.getOrDefault(emptyList())
+            val pool = if (seedIsSinhala) {
+                found.filter(::isSinhalaTrack)
+            } else {
+                found
+            }
+            val match = pool.firstOrNull {
+                it.id.isNotBlank() &&
+                    it.id !in blocked &&
+                    !isLocalLike(it.id) &&
+                    !isMixOrCompilation(it) &&
+                    !collected.containsKey(it.id)
+            }
+            if (match != null) collected[match.id] = match
+            if (collected.size >= limit) break
+        }
+
+        if (collected.size < limit && seedIsSinhala) {
+            val artistSeed = seed.artistLine.split("•", ",", "&").firstOrNull()?.trim().orEmpty()
+            val fallbackQueries = listOfNotNull(
+                artistSeed.takeIf { it.isNotBlank() }?.let { "$it Sinhala song" },
+                "Sinhala songs audio",
+            )
+            for (q in fallbackQueries) {
+                val found = runCatching { searchProvider(q) }.getOrDefault(emptyList())
+                for (song in found) {
+                    if (collected.size >= limit) break
+                    if (
+                        song.id.isNotBlank() &&
+                        song.id !in blocked &&
+                        !isLocalLike(song.id) &&
+                        !isMixOrCompilation(song) &&
+                        isSinhalaTrack(song)
+                    ) {
+                        collected.putIfAbsent(song.id, song)
+                    }
+                }
+                if (collected.size >= limit) break
+            }
+        }
+
+        collected.values.toList()
     }
 
     suspend fun refreshAiPlaylist(
@@ -217,14 +237,18 @@ class AutoMixEngine(
         val now = System.currentTimeMillis()
         val lastKey = "last_refresh_$key"
         val lastRefresh = prefs.getLong(lastKey, 0L)
-        val existing = getMix(key).filterNot { it.id in sessionSkippedIds }
+        val existing = getMix(key).filterNot { it.id in sessionSkippedIds || isMixOrCompilation(it) }
 
-        val seeds = (history.filter { it.id in likedIds } + history)
+        val seedSongs = (history.filter { it.id in likedIds } + history)
+            .filterNot(::isMixOrCompilation)
             .distinctBy { it.id }
             .take(5)
-            .map(seedBuilder)
+        val seeds = seedSongs.map(seedBuilder)
 
         if (seeds.isEmpty()) return@withContext existing
+
+        val sinhalaSeeds = seedSongs.count(::isSinhalaTrack)
+        val lockSinhala = sinhalaSeeds > 0 && sinhalaSeeds * 2 >= seedSongs.size
 
         if (!forceFresh && existing.isNotEmpty() && now - lastRefresh < 20 * 60_000L) {
             return@withContext existing
@@ -240,12 +264,15 @@ class AutoMixEngine(
         )
 
         val collected = LinkedHashMap<String, Song>()
-        for (item in suggestions.take(8)) {
+        for (item in suggestions.take(12)) {
             val found = runCatching { searchProvider(item.query) }.getOrDefault(emptyList())
-            val match = found.firstOrNull {
+            val pool = if (lockSinhala) found.filter(::isSinhalaTrack) else found
+            val match = pool.firstOrNull {
                 it.id.isNotBlank() &&
                     it.id !in historyIds &&
                     it.id !in sessionSkippedIds &&
+                    !isLocalLike(it.id) &&
+                    !isMixOrCompilation(it) &&
                     !collected.containsKey(it.id)
             }
             if (match != null) collected[match.id] = match
@@ -254,7 +281,8 @@ class AutoMixEngine(
 
         for (song in existing) {
             if (collected.size >= 20) break
-            if (song.id !in historyIds && song.id !in sessionSkippedIds) {
+            if (lockSinhala && !isSinhalaTrack(song)) continue
+            if (song.id !in historyIds && song.id !in sessionSkippedIds && !isMixOrCompilation(song)) {
                 collected.putIfAbsent(song.id, song)
             }
         }
@@ -267,6 +295,40 @@ class AutoMixEngine(
         updated.ifEmpty { existing }
     }
 
+    private fun isSinhalaTrack(song: Song): Boolean {
+        val text = "${song.title} ${song.artistLine}".lowercase()
+        if (text.any { it in '\u0D80'..'\u0DFF' }) return true
+        val markers = listOf(
+            "sinhala", "sri lanka", "srilanka", "uvindu", "charitha", "attalage",
+            "costa", "smokio", "kasun", "kalhara", "yohani", "dhyan", "mihiran",
+            "ravi jay", "drill team", "hamuwela", "hitha", "adare", "mathaka",
+        )
+        return markers.any { it in text }
+    }
+
+    private fun isExplicitlyEnglishMix(song: Song): Boolean {
+        val text = "${song.title} ${song.artistLine}".lowercase()
+        return text.contains("english") || text.contains("top trending engl")
+    }
+
+    private fun isMixOrCompilation(song: Song): Boolean {
+        val text = "${song.title} ${song.artistLine}".lowercase()
+        val blockedPhrases = listOf(
+            "playlist", "compilation", "nonstop", "non-stop", "jukebox",
+            "hour mix", "1 hour", "2 hours", "3 hours", "chill & enjoy",
+            "top trending", "mega mix", "best of ", "full album",
+        )
+        return blockedPhrases.any { it in text }
+    }
+
+    private fun isLocalLike(id: String): Boolean {
+        val v = id.trim()
+        return v.startsWith("content://") ||
+            v.startsWith("file://") ||
+            v.startsWith("/") ||
+            Uri.parse(v).scheme == "file"
+    }
+
     private fun fetchSuggestionsFromWorker(
         seeds: List<SeedSongPayload>,
         mode: String,
@@ -277,7 +339,7 @@ class AutoMixEngine(
         val payload = json.encodeToString(
             SuggestRequestPayload(
                 seeds = seeds,
-                count = 10,
+                count = 12,
                 mode = mode,
                 excludeIds = excludeIds,
                 bustCache = bustCache,

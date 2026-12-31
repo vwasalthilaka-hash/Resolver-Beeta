@@ -79,11 +79,16 @@ class ResolverController(
             Context.MODE_PRIVATE,
         )
 
+    private val searchProvider: suspend (String) -> List<Song> = { q ->
+        val raw = (onSearch ?: { query -> searchYouTubeMusic(httpClient, query) })(q)
+        raw.filter(::isAudioOnlySong)
+    }
+
     private val autoMixEngine = AutoMixEngine(
         context = context,
         httpClient = httpClient,
         workerSuggestUrl = AutoMixEngine.DEFAULT_WORKER_SUGGEST_URL,
-        searchProvider = onSearch ?: { q -> searchYouTubeMusic(httpClient, q) },
+        searchProvider = searchProvider,
     )
 
     val personalSeed: Long
@@ -161,16 +166,10 @@ class ResolverController(
         val headers: Map<String, String>,
     )
 
-    private data class MusicVibe(
+    private data class SeedVibe(
         val language: String,
         val mood: String,
-        val genre: String,
-    ) {
-        fun searchQuery(): String =
-            listOf(language, mood, genre, "songs")
-                .filter { it.isNotBlank() }
-                .joinToString(" ")
-    }
+    )
 
     private val streamMetaByHost = ConcurrentHashMap<String, StreamMeta>()
     private val lastResolvedUrlById = ConcurrentHashMap<String, String>()
@@ -307,9 +306,10 @@ class ResolverController(
     }
 
     private fun syncInstantHomeMixes() {
-        val freshCached = autoMixEngine.getMix(AutoMixEngine.MIX_AI_FRESH)
-        val shiftCached = autoMixEngine.getMix(AutoMixEngine.MIX_AI_SHIFT)
+        val freshCached = autoMixEngine.getMix(AutoMixEngine.MIX_AI_FRESH).filter(::isAudioOnlySong)
+        val shiftCached = autoMixEngine.getMix(AutoMixEngine.MIX_AI_SHIFT).filter(::isAudioOnlySong)
         val historyList = autoMixEngine.buildHistoryMix(playbackHistory.toList(), likedIds.toSet())
+            .filter(::isAudioOnlySong)
 
         madeForYouFresh.clear()
         madeForYouFresh.addAll(freshCached)
@@ -327,7 +327,7 @@ class ResolverController(
         mixRefreshJob = scope.launch {
             isRefreshingMixes = true
             try {
-                val historySnapshot = playbackHistory.toList()
+                val historySnapshot = playbackHistory.toList().filter(::isAudioOnlySong)
                 val likedSnapshot = likedIds.toSet()
 
                 replayHistoryMix.clear()
@@ -340,9 +340,9 @@ class ResolverController(
                     likedIds = likedSnapshot,
                     forceFresh = forceFresh,
                 ) { song ->
-                    val vibe = detectVibe(song)
+                    val vibe = buildSeedVibe(song)
                     SeedSongPayload(song.title, song.artistLine, vibe.language, vibe.mood)
-                }
+                }.filter(::isAudioOnlySong)
                 if (fresh.isNotEmpty()) {
                     madeForYouFresh.clear()
                     madeForYouFresh.addAll(fresh)
@@ -355,9 +355,9 @@ class ResolverController(
                     likedIds = likedSnapshot,
                     forceFresh = forceFresh,
                 ) { song ->
-                    val vibe = detectVibe(song)
+                    val vibe = buildSeedVibe(song)
                     SeedSongPayload(song.title, song.artistLine, vibe.language, vibe.mood)
-                }
+                }.filter(::isAudioOnlySong)
                 if (shift.isNotEmpty()) {
                     madeForYouShift.clear()
                     madeForYouShift.addAll(shift)
@@ -369,10 +369,14 @@ class ResolverController(
     }
 
     fun playPlaylistAll(songs: List<Song>, shuffle: Boolean = false) {
-        if (songs.isEmpty()) return
-        val ordered = if (shuffle) songs.shuffled() else songs
+        val clean = songs.filterNot(::isLocalUriSong).filter(::isAudioOnlySong).distinctBy { it.id }
+        if (clean.isEmpty()) return
+        val ordered = if (shuffle) clean.shuffled() else clean
         shuffleEnabled = shuffle
         runCatching { activePlayer.shuffleModeEnabled = shuffleEnabled }
+
+        queue.clear()
+        queue.addAll(ordered)
         playSong(song = ordered.first(), playlist = ordered)
     }
 
@@ -393,6 +397,23 @@ class ResolverController(
                 replayHistoryMix.removeAll { it.id == songId }
             }
         }
+    }
+
+    private fun isLocalUriSong(song: Song): Boolean = isLocalUri(song.id)
+
+    private fun isAudioOnlySong(song: Song): Boolean {
+        val line = song.artistLine.lowercase()
+        val title = song.title.lowercase()
+        val combined = "$title $line"
+        if (line.startsWith("video") || line.contains("• video") || line.startsWith("episode")) {
+            return false
+        }
+        val blockedMixWords = listOf(
+            "playlist", "compilation", "nonstop", "non-stop", "jukebox",
+            "hour mix", "1 hour", "2 hours", "3 hours", "mega mix",
+            "best of ", "full album", "top trending", "chill & enjoy",
+        )
+        return blockedMixWords.none { it in combined }
     }
 
     private fun isImageFileName(name: String): Boolean {
@@ -637,7 +658,7 @@ class ResolverController(
     }
 
     fun enqueueNext(song: Song) {
-        if (song.id.isBlank() || isOfflineSong(song)) return
+        if (song.id.isBlank() || isOfflineSong(song) || !isAudioOnlySong(song)) return
         manualNextQueue.removeAll { it.id == song.id }
         manualNextQueue.addFirst(song)
         val currentIdx = currentSong?.let { c -> queue.indexOfFirst { it.id == c.id } } ?: -1
@@ -646,7 +667,7 @@ class ResolverController(
     }
 
     fun enqueueEnd(song: Song) {
-        if (song.id.isBlank() || isOfflineSong(song)) return
+        if (song.id.isBlank() || isOfflineSong(song) || !isAudioOnlySong(song)) return
         if (queue.none { it.id == song.id }) queue.add(song)
     }
 
@@ -674,7 +695,9 @@ class ResolverController(
             return
         }
 
-        val manualNext = manualNextQueue.firstOrNull { it.id != currentId && !autoMixEngine.isSkippedInSession(it.id) }
+        val manualNext = manualNextQueue.firstOrNull {
+            it.id != currentId && !autoMixEngine.isSkippedInSession(it.id) && isAudioOnlySong(it)
+        }
         if (manualNext != null) {
             manualNextQueue.remove(manualNext)
             requestPlayback(manualNext)
@@ -682,7 +705,7 @@ class ResolverController(
         }
 
         if (current != null && !currentPlaybackIsOffline) {
-            val pool = queue.filterNot { it.id == currentId }
+            val pool = queue.filterNot { it.id == currentId }.filter(::isAudioOnlySong)
             val rankedNext = autoMixEngine.rankByVibe(
                 seed = current,
                 candidates = pool,
@@ -700,7 +723,7 @@ class ResolverController(
             }
         }
 
-        val fallback = queue.firstOrNull { it.id != currentId }
+        val fallback = queue.firstOrNull { it.id != currentId && isAudioOnlySong(it) }
         if (fallback != null) {
             requestPlayback(fallback)
         }
@@ -741,39 +764,20 @@ class ResolverController(
         vibePrefetchJob?.cancel()
         vibePrefetchJob = scope.launch(Dispatchers.IO) {
             val seedId = seed.id
-            val vibe = detectVibe(seed)
-            val artistSeed = seed.artistLine
-                .split("•")
-                .firstOrNull()
-                ?.replace("Song", "", ignoreCase = true)
-                ?.replace(Regex("\\b\\d+(\\.\\d+)?[MK]?\\s*plays?\\b", RegexOption.IGNORE_CASE), "")
-                ?.trim()
-                .orEmpty()
-
-            val queries = listOf(
-                if (artistSeed.isNotBlank()) "$artistSeed ${vibe.language} song" else "",
-                "${vibe.language} ${vibe.mood} ${vibe.genre} songs",
-            ).filter { it.isNotBlank() }
-
-            val provider = onSearch ?: { q: String -> searchYouTubeMusic(httpClient, q) }
-            val fetched = queries.flatMap { q -> runCatching { provider(q) }.getOrDefault(emptyList()) }
-                .filterNot { isLocalUri(it.id) || it.id == seedId || autoMixEngine.isSkippedInSession(it.id) }
-
-            val ranked = autoMixEngine.rankByVibe(
+            val recentIds = playbackHistory.take(12).map { it.id }.toSet()
+            val workerTracks = autoMixEngine.fetchNextVibeQueue(
                 seed = seed,
-                candidates = fetched,
-                excludeIds = playbackHistory.take(12).map { it.id }.toSet(),
-                likedIds = likedIds.toSet(),
-            )
+                excludeIds = recentIds + queue.map { it.id }.toSet(),
+                limit = 12,
+                bustCache = true,
+            ).filter(::isAudioOnlySong)
 
             withContext(Dispatchers.Main.immediate) {
-                if (currentSong?.id != seedId) return@withContext
+                if (currentSong?.id != seedId || workerTracks.isEmpty()) return@withContext
                 val currentIdx = queue.indexOfFirst { it.id == seedId }.coerceAtLeast(0)
                 val keptBefore = queue.take(currentIdx + 1)
-                val keptManual = manualNextQueue.filter { m ->
-                    autoMixEngine.rankByVibe(seed, listOf(m), emptySet(), likedIds.toSet()).isNotEmpty()
-                }
-                val nextTracks = (keptManual + ranked)
+                val keptManual = manualNextQueue.filter { it.id != seedId && isAudioOnlySong(it) }
+                val nextTracks = (keptManual + workerTracks)
                     .distinctBy { it.id }
                     .filterNot { it.id == seedId }
                     .take(12)
@@ -791,16 +795,20 @@ class ResolverController(
         autoNextJob = scope.launch {
             isFindingNextSong = true
             try {
-                val vibe = detectVibe(current)
-                statusText = "Finding your next ${vibe.mood} song..."
-                val provider = onSearch ?: { q: String -> searchYouTubeMusic(httpClient, q) }
-                val results = withContext(Dispatchers.IO) { provider(vibe.searchQuery()) }
+                statusText = "Finding matching next audio..."
+                val recentIds = playbackHistory.take(12).map { it.id }.toSet()
+                val candidates = autoMixEngine.fetchNextVibeQueue(
+                    seed = current,
+                    excludeIds = recentIds + queue.map { it.id }.toSet(),
+                    limit = 8,
+                    bustCache = true,
+                ).filter(::isAudioOnlySong)
+
                 if (isReleased || consecutiveResolveFailures >= 2) return@launch
 
-                val recentIds = playbackHistory.take(12).map { it.id }.toSet()
                 val selected = autoMixEngine.rankByVibe(
                     seed = current,
-                    candidates = results,
+                    candidates = candidates,
                     excludeIds = recentIds,
                     likedIds = likedIds.toSet(),
                 ).firstOrNull()
@@ -808,7 +816,7 @@ class ResolverController(
                 if (selected != null) {
                     lastAutoNextSongId = selected.id
                     if (queue.none { it.id == selected.id }) queue.add(selected)
-                    statusText = "Your next ${vibe.language} ${vibe.mood} song"
+                    statusText = "Next vibe: ${selected.title}"
                     pendingHistoryRecord = true
                     streamRetryCount = 0
                     isLoadingStream = true
@@ -826,41 +834,11 @@ class ResolverController(
         }
     }
 
-    private fun detectVibe(song: Song): MusicVibe {
-        val text = "${song.title} ${song.artistLine}".lowercase()
-        val hasSinhalaScript = text.any { it in '\u0D80'..'\u0DFF' }
-        val singlishMarkers = listOf(
-            "hitha", "adare", "mathaka", "heena", "oya", "mage", "nathi",
-            "mal", "sanda", "raya", "duk", "kavi", "pem", "oba", "mama",
-            "noyanu", "thawama", "sulanga",
-        )
-        val hasSinglish = singlishMarkers.any { Regex("\\b$it\\b").containsMatchIn(text) }
-        val language = when {
-            hasSinhalaScript || hasSinglish -> "Sinhala"
-            text.contains("tamil") -> "Tamil"
-            else -> "English"
-        }
-        val mood = when {
-            containsAny(text, "sad", "sorrow", "heartbreak", "broken", "cry", "lonely", "pain", "tears", "emotional", "duk", "adare nathi", "noyanu") -> "Sad"
-            containsAny(text, "aggressive", "hardcore", "rage", "angry", "heavy", "intense", "beast mode") -> "Aggressive"
-            containsAny(text, "romantic", "love", "lover", "wedding", "sweetheart", "adare", "premaya", "hitha", "heena", "mathaka") -> "Romantic"
-            containsAny(text, "chill", "relax", "calm", "lofi", "lo-fi", "peaceful", "slow") -> "Chill"
-            containsAny(text, "party", "dance", "energetic", "energy", "hype", "workout", "power") -> "Energetic"
-            else -> "Similar vibe"
-        }
-        val genre = when {
-            containsAny(text, "rap", "rapper", "hip hop", "hip-hop", "trap", "drill") -> "Rap"
-            containsAny(text, "rock", "metal", "punk", "grunge") -> "Rock"
-            containsAny(text, "acoustic", "unplugged", "guitar") -> "Acoustic"
-            containsAny(text, "electronic", "edm", "techno", "house", "synthwave") -> "Electronic"
-            containsAny(text, "classical", "orchestra", "piano") -> "Classical"
-            containsAny(text, "pop", "singer", "official audio") -> "Pop"
-            else -> "Music"
-        }
-        return MusicVibe(language, mood, genre)
+    private fun buildSeedVibe(song: Song): SeedVibe {
+        val text = "${song.title} ${song.artistLine}"
+        val lang = if (text.any { it in '\u0D80'..'\u0DFF' }) "si" else "auto"
+        return SeedVibe(language = lang, mood = "auto")
     }
-
-    private fun containsAny(text: String, vararg words: String): Boolean = words.any { text.contains(it, ignoreCase = true) }
 
     fun search(query: String) {
         if (isReleased) return
@@ -879,8 +857,7 @@ class ResolverController(
             isLoading = true
             statusText = "Searching \"$trimmed\"..."
             try {
-                val provider = onSearch ?: { q: String -> searchYouTubeMusic(httpClient, q) }
-                val results = withContext(Dispatchers.IO) { provider(trimmed) }
+                val results = withContext(Dispatchers.IO) { searchProvider(trimmed) }
                 searchResults.clear()
                 searchResults.addAll(results.distinctBy { it.id })
                 statusText = if (results.isEmpty()) "No results for \"$trimmed\"" else "Results for \"$trimmed\" (${results.size})"
@@ -920,11 +897,19 @@ class ResolverController(
             return
         }
 
+        val orderedPlaylist = playlist.orEmpty().filterNot(::isOfflineSong).filter(::isAudioOnlySong)
+        val startIdx = orderedPlaylist.indexOfFirst { it.id == song.id }
+        val remainingPlaylist = if (startIdx >= 0) {
+            orderedPlaylist.drop(startIdx + 1) + orderedPlaylist.take(startIdx)
+        } else {
+            emptyList()
+        }
+
         val candidatePool = buildList {
-            addAll(playlist.orEmpty())
-            addAll(searchResults)
-            addAll(playbackHistory)
-        }.filterNot { isOfflineSong(it) }
+            addAll(remainingPlaylist)
+            addAll(searchResults.filter(::isAudioOnlySong))
+            addAll(playbackHistory.filter(::isAudioOnlySong))
+        }
 
         val recentIds = playbackHistory.take(8).map { it.id }.toSet()
         val vibeRanked = autoMixEngine.rankByVibe(
@@ -937,6 +922,7 @@ class ResolverController(
         queue.clear()
         queue.add(song)
         queue.addAll(manualNextQueue.filterNot { it.id == song.id })
+        queue.addAll(remainingPlaylist.filterNot { r -> queue.any { q -> q.id == r.id } })
         queue.addAll(vibeRanked.filterNot { r -> queue.any { q -> q.id == r.id } }.take(18))
 
         prefetchVibeRadio(song)

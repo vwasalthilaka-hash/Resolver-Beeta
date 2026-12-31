@@ -92,12 +92,14 @@ import com.example.resolver.player.Song
 import com.example.resolver.resolverGreeting
 import com.example.resolver.ui.components.CoverArt
 import java.util.Calendar
+import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private const val DISMISSED_RECENT_PREFS = "resolver_recent_dismissed_v1"
 private const val DISMISSED_RECENT_KEY = "dismissed_recent_ids"
+private const val AUTO_REFRESH_INTERVAL_MS = 10 * 60_000L
 
 private data class HomeCategorySpec(
     val key: String,
@@ -112,11 +114,14 @@ private val HomeCategories = listOf(
         key = "sinhala_romantic",
         title = "Sinhala Romantic",
         subtitle = "Love songs • Acoustic • Melodies",
-        badge = "ROMANTIC",
+        badge = "SINHALA",
         queries = listOf(
-            "Sinhala romantic love songs",
-            "Sinhala acoustic love songs",
-            "Charitha Attalage romantic songs",
+            "Charitha Attalage Sinhala audio",
+            "Sinhala romantic love songs audio",
+            "Kasun Kalhara Sinhala audio",
+            "Sinhala acoustic love tracks",
+            "Dhyan Hewage Sinhala audio",
+            "Sinhala melody songs audio",
         ),
     ),
     HomeCategorySpec(
@@ -125,9 +130,12 @@ private val HomeCategories = listOf(
         subtitle = "Sinhala rap • Trap • Bars",
         badge = "RAP",
         queries = listOf(
-            "Sri Lanka rap hip hop songs",
-            "K Costa Smokio rap songs",
-            "Sinhala drill rap songs",
+            "K Costa Smokio Sinhala rap audio",
+            "Sinhala rap songs audio",
+            "Sri Lanka hip hop audio",
+            "Sinhala drill rap audio",
+            "Mano Smokio Sinhala rap",
+            "Sinhala trap bars audio",
         ),
     ),
     HomeCategorySpec(
@@ -136,9 +144,10 @@ private val HomeCategories = listOf(
         subtitle = "Pirith • Gatha • Meditation",
         badge = "DHARMA",
         queries = listOf(
-            "Pirith chanting audio",
-            "Mahamangala Sutta chanting",
+            "Pirith chanting audio Sri Lanka",
+            "Mahamangala Sutta audio",
             "Buddhist meditation chant audio",
+            "Ratana Sutta chanting audio",
         ),
     ),
     HomeCategorySpec(
@@ -148,8 +157,9 @@ private val HomeCategories = listOf(
         badge = "FUNK",
         queries = listOf(
             "Brazilian funk phonk audio",
-            "Drift phonk bass boosted",
-            "Montage funk remix",
+            "Drift phonk bass audio",
+            "Montage funk audio",
+            "Phonk house audio",
         ),
     ),
     HomeCategorySpec(
@@ -158,12 +168,52 @@ private val HomeCategories = listOf(
         subtitle = "Pop • Chill • Indie",
         badge = "ENGLISH",
         queries = listOf(
-            "English chill pop songs",
-            "Late night indie rnb songs",
+            "English chill pop audio",
+            "Late night indie rnb audio",
             "Lo-fi beats audio",
+            "Indie acoustic pop audio",
         ),
     ),
 )
+
+private val KnownSinhalaHints = listOf(
+    "sinhala", "sri lanka", "srilanka", "colombo", "kandy",
+    "uvindu", "charitha attalage", "k costa", "smokio", "drill team", "ravi jay",
+    "yuki", "mihiran", "dhyan", "dinesh gamage", "kaveesha", "kasun kalhara",
+    "iraj", "fill t", "master d", "shan putha", "yashodha", "umaria",
+    "yohani", "nadini", "prabash", "pirith", "sutta", "gatha", "hamuwela",
+)
+
+private fun containsSinhalaScript(text: String): Boolean =
+    text.any { ch -> ch in '\u0D80'..'\u0DFF' }
+
+private fun isAudioOnlyTrack(song: Song): Boolean {
+    val line = song.artistLine.lowercase()
+    val title = song.title.lowercase()
+    val combined = "$title $line"
+
+    val blockedVideoWords = listOf(
+        "official video", "music video", "video song", "lyric video", "lyrics video",
+        "4k video", "hd video", "live performance", "concert", "vlog", "episode",
+        "trailer", "teaser", "short", "shorts",
+    )
+    if (line.startsWith("video") || line.contains("• video") || blockedVideoWords.any { it in combined }) {
+        return false
+    }
+
+    val blockedMixWords = listOf(
+        "playlist", "compilation", "nonstop", "non-stop", "jukebox",
+        "hour mix", "1 hour", "2 hours", "3 hours", "mega mix",
+        "best of ", "full album", "top trending", "chill & enjoy",
+    )
+    return blockedMixWords.none { it in combined }
+}
+
+private fun matchesCategory(specKey: String, song: Song): Boolean {
+    if (specKey != "sinhala_romantic" && specKey != "rap") return true
+    val combined = "${song.title} ${song.artistLine}".lowercase()
+    return containsSinhalaScript(combined) || KnownSinhalaHints.any { combined.contains(it) }
+}
 
 private fun readSavedAccountName(context: Context): String {
     val accountPrefs = context.getSharedPreferences("resolver_account_prefs", Context.MODE_PRIVATE)
@@ -203,24 +253,6 @@ private fun isLocalTrackId(id: String): Boolean {
         v.startsWith("/") ||
         v.startsWith("local_") ||
         v.startsWith("offline_")
-}
-
-private fun isSongOnlyTrack(song: Song): Boolean {
-    val line = song.artistLine.lowercase()
-    val title = song.title.lowercase()
-    val looksLikeVideo = line.startsWith("video") || line.contains("• video")
-    val looksLikeEpisode = line.startsWith("episode")
-    val looksLikeMixOrPlaylist =
-        title.contains("playlist") ||
-            title.contains("compilation") ||
-            title.contains("nonstop") ||
-            title.contains("jukebox") ||
-            title.contains("hour mix") ||
-            title.contains("1 hour") ||
-            title.contains("2 hours") ||
-            title.contains("3 hours") ||
-            line.contains("playlist")
-    return !looksLikeVideo && !looksLikeEpisode && !looksLikeMixOrPlaylist
 }
 
 private fun cleanArtistSubtitle(raw: String): String {
@@ -933,6 +965,7 @@ fun HomeScreen(
 
     var activeSheetSpec by remember { mutableStateOf<HomeCategorySpec?>(null) }
     val categoryTracks = remember { mutableStateMapOf<String, List<Song>>() }
+    val seenCategoryIds = remember { LinkedHashSet<String>() }
 
     var greetingText by remember {
         mutableStateOf(resolverGreeting(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)))
@@ -968,25 +1001,50 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(AUTO_REFRESH_INTERVAL_MS)
+            refreshTrigger += 1
+        }
+    }
+
     LaunchedEffect(refreshTrigger, dismissedRecentIds) {
         isLoadingCategories = true
-        val usedIds = HashSet<String>()
+        val usedThisCycle = HashSet<String>()
         try {
             for ((index, spec) in HomeCategories.withIndex()) {
-                val query = spec.queries[(refreshTrigger + index) % spec.queries.size]
-                val fetched = withContext(Dispatchers.IO) {
-                    runCatching { ResolverController.searchYouTubeMusic(httpClient, query) }
-                        .getOrDefault(emptyList())
-                }
-                val filtered = fetched
-                    .filterNot { isLocalTrackId(it.id) || it.id in dismissedRecentIds || PlaybackService.isDisliked(it.id) }
-                    .filter(::isSongOnlyTrack)
-                    .distinctBy { it.id }
-                    .filter { it.id !in usedIds }
-                    .take(10)
+                val offset = (refreshTrigger + index) % spec.queries.size
+                val orderedQueries = spec.queries.drop(offset) + spec.queries.take(offset)
 
-                usedIds.addAll(filtered.map { it.id })
-                categoryTracks[spec.key] = filtered
+                val pool = ArrayList<Song>()
+                for (query in orderedQueries.take(2)) {
+                    val fetched = withContext(Dispatchers.IO) {
+                        runCatching { ResolverController.searchYouTubeMusic(httpClient, query) }
+                            .getOrDefault(emptyList())
+                    }
+                    pool.addAll(
+                        fetched.filterNot {
+                            isLocalTrackId(it.id) ||
+                                it.id in dismissedRecentIds ||
+                                PlaybackService.isDisliked(it.id)
+                        }.filter(::isAudioOnlyTrack)
+                            .filter { matchesCategory(spec.key, it) },
+                    )
+                }
+
+                val distinctPool = pool.distinctBy { it.id }
+                val freshFirst = distinctPool.filterNot { it.id in seenCategoryIds || it.id in usedThisCycle }
+                val fallback = distinctPool.filterNot { it.id in usedThisCycle }
+                val rng = Random(System.currentTimeMillis() xor (refreshTrigger * 31L + index))
+                val picked = (freshFirst.shuffled(rng) + fallback.shuffled(rng)).take(12)
+
+                usedThisCycle.addAll(picked.map { it.id })
+                seenCategoryIds.addAll(picked.map { it.id })
+                if (seenCategoryIds.size > 160) {
+                    val toDrop = seenCategoryIds.take(60)
+                    seenCategoryIds.removeAll(toDrop.toSet())
+                }
+                categoryTracks[spec.key] = picked
             }
         } finally {
             isLoadingCategories = false
@@ -1006,6 +1064,7 @@ fun HomeScreen(
     val recentPlayedSongs = remember(controller.playbackHistory.toList(), dismissedRecentIds, controller.currentSong?.id) {
         controller.playbackHistory
             .filterNot { isLocalTrackId(it.id) || it.id in dismissedRecentIds }
+            .filter(::isAudioOnlyTrack)
             .distinctBy { it.id }
             .take(15)
     }
@@ -1077,7 +1136,7 @@ fun HomeScreen(
                             color = Color(0xFFF5F5F3),
                         )
                         Text(
-                            text = "${spec.subtitle} • Ordered playlist",
+                            text = "${spec.subtitle} • Ordered audio playlist",
                             fontSize = 12.sp,
                             color = Color(0xFFA2A3A6),
                         )
@@ -1229,7 +1288,7 @@ fun HomeScreen(
                         SectionHeader(
                             title = "Categories",
                             subtitle = if (isLoadingCategories || controller.isRefreshingMixes) {
-                                "Loading playlists..."
+                                "Refreshing audio playlists..."
                             } else {
                                 "Tap a card to open playlist"
                             },
@@ -1268,7 +1327,7 @@ fun HomeScreen(
                                 onClick = {
                                     activeSheetSpec = spec
                                     if (tracks.isNotEmpty()) {
-                                        onOpenMix // kept signature compatible; sheet opens first
+                                        onOpenMix(spec.title, tracks)
                                     }
                                 },
                             )
