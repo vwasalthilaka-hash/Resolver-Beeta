@@ -1,20 +1,24 @@
 # Resolver
 
-An audio streaming Android application built with Kotlin and Jetpack Compose under **CyberVibhu**.
+Minimalist Android music player built with Kotlin and Jetpack Compose, designed for smooth mobile playback, custom Wrapped listening stats, and GitHub-backed release distribution.
 
-## Download
+## Latest Release
+* **Version:** `v1.0.2` (Latest)
+* **APK Asset:** `Resolver-v1.0.2.1.apk` (19.7 MB)
+* **Download (Latest):** [Resolver Releases Latest](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/latest)
+* **Direct Tag Release:** [Resolver v1.0.2](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/tag/v1.0.2)
 
-- **Download APK (Latest Beta):** [Resolver v0.1.0-beta](https://github.com/vwasalthilaka-hash/Resolver-Beeta/releases/latest)
-- **Web Page (Optional):** Enable GitHub Pages on this repository if you want a standalone download landing page without external hosting.
+## Highlights
+* **Home & Categories:** Curated music categories with bottom-sheet playlists, queue controls, and persistent **Recent Played** deletion (reappears automatically if played again).
+* **Wrapped Stats:** Track listening time across **Today**, **This Week**, **This Month**, and **This Year**, with a **First Place** top-track spotlight.
+* **Glass Dock & Player:** Morphing navigation dock, Now Playing sheet, and lyrics stage.
+* **In-App Update Checks:** Checks `version.json` on `main` (`ResolverUpdateChecker.kt`) and prompts when a newer `versionCode` is published.
 
-## Roadmap & Upcoming Updates
+## Project Structure
+* `app/` — Kotlin/Compose source code, `build.gradle.kts`, and resources
+* `version.json` — Release metadata (`versionCode`, `versionName`, `apkUrl`, `notes`) used by the in-app updater
 
-- **In-App Update Flow:** GitHub Releases-backed update checks surfaced cleanly in the Home tab, with manual verification options.
-- **Playback & Media Experience:** Expanded audio controls, queue handling, lyrics support, and widget refinements.
-- **Stability & Performance:** Faster startup, reduced memory overhead on mid-range devices, and consistent keystore-signed upgrades.
-- **Release Milestones:** Iterative beta builds leading toward a stable `v1.0.0` release.
-
-## Repository
-
-- **Current Source:** `vwasalthilaka-hash/Resolver-Beeta` (`main` branch)
-- **Layout:** `app/` module source and resources, `.gitignore`, and `README.md`.
+## Install & Update Notes
+1. Download the signed APK from **Releases**.
+2. Allow **Install unknown apps** for your browser/installer if prompted.
+3. Keep the **same signing keystore** across updates and increment `versionCode` (`+1`) for every new release to avoid signature conflicts.
